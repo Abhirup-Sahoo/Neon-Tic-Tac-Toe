@@ -1,0 +1,11 @@
+--- src/lib/audioManager.ts
++++ src/lib/audioManager.ts
+@@ -104,7 +104,7 @@
+     }
+   }
+ 
+-  public playSfx(name: string) {
++  public playSfx(name: string, forceSynth = false) {
+     if (this.isMuted || this.sfxVolume === 0) return;
+     
+     // Always use our premium synthesized SFX for consistency and quality

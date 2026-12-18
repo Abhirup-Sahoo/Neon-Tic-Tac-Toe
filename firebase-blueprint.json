@@ -1,0 +1,83 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "User profile and statistics",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "displayName": { "type": "string", "maxLength": 50 },
+        "email": { "type": "string", "maxLength": 256 },
+        "stats": {
+          "type": "object",
+          "properties": {
+            "wins": { "type": "number" },
+            "losses": { "type": "number" },
+            "draws": { "type": "number" },
+            "xp": { "type": "number" },
+            "level": { "type": "number" }
+          },
+          "required": ["wins", "losses", "draws", "xp", "level"]
+        },
+        "createdAt": { "type": "string", "format": "timestamp" },
+        "updatedAt": { "type": "string", "format": "timestamp" }
+      },
+      "required": ["uid", "displayName", "email", "stats", "createdAt", "updatedAt"]
+    },
+    "Room": {
+      "title": "Room",
+      "description": "A multiplayer game room",
+      "type": "object",
+      "properties": {
+        "roomId": { "type": "string", "maxLength": 10 },
+        "hostId": { "type": "string", "maxLength": 128 },
+        "guestId": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "enum": ["waiting", "playing", "finished"] },
+        "boardSize": { "type": "number" },
+        "gameState": {
+          "type": "object",
+          "properties": {
+            "board": { "type": "array" },
+            "xIsNext": { "type": "boolean" },
+            "winner": { "type": "string", "maxLength": 1 },
+            "winningLine": { "type": "array" }
+          },
+          "required": ["board", "xIsNext"]
+        },
+        "createdAt": { "type": "string", "format": "timestamp" },
+        "updatedAt": { "type": "string", "format": "timestamp" }
+      },
+      "required": ["roomId", "hostId", "status", "boardSize", "gameState", "createdAt", "updatedAt"]
+    },
+    "MatchmakingEntry": {
+      "title": "MatchmakingEntry",
+      "description": "An entry in the matchmaking queue",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "displayName": { "type": "string", "maxLength": 50 },
+        "stats": { "type": "object" },
+        "status": { "type": "string", "enum": ["searching", "matched"] },
+        "joinedAt": { "type": "string", "format": "timestamp" },
+        "roomId": { "type": "string", "maxLength": 10 },
+        "opponent": { "type": "object" },
+        "role": { "type": "string", "enum": ["X", "O"] }
+      },
+      "required": ["uid", "displayName", "stats", "status", "joinedAt"]
+    }
+  },
+  "firestore": {
+    "users/{userId}": {
+      "schema": { "$ref": "#/entities/User" },
+      "description": "User profiles"
+    },
+    "rooms/{roomId}": {
+      "schema": { "$ref": "#/entities/Room" },
+      "description": "Game rooms"
+    },
+    "matchmaking/{userId}": {
+      "schema": { "$ref": "#/entities/MatchmakingEntry" },
+      "description": "Matchmaking queue"
+    }
+  }
+}

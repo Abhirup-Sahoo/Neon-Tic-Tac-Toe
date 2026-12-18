@@ -1,0 +1,147 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() { return request.auth != null; }
+    function isValidId(id) { return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$'); }
+    function incoming() { return request.resource.data; }
+    function existing() { return resource.data; }
+
+    function isValidUser(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'stats', 'createdAt', 'updatedAt'])
+        && data.uid == request.auth.uid
+        && data.displayName is string && data.displayName.size() <= 50
+        && (!('email' in data.keys()) || (data.email is string && data.email.size() <= 256))
+        && data.stats is map
+        && data.stats.keys().hasAll(['wins', 'losses', 'draws', 'xp', 'level'])
+        && data.stats.wins is number
+        && data.stats.losses is number
+        && data.stats.draws is number
+        && data.stats.xp is number
+        && data.stats.level is number;
+    }
+
+    match /users/{userId} {
+      allow read: if isSignedIn() && isValidId(userId);
+      allow create: if isSignedIn() 
+        && isValidId(userId)
+        && userId == request.auth.uid
+        && isValidUser(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      
+      allow update: if isSignedIn()
+        && isValidId(userId)
+        && userId == request.auth.uid
+        && isValidUser(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'stats', 'updatedAt'])
+        // Anti-cheat: prevent massive stats manipulation (can only increment wins/losses/draws by 1)
+        && (incoming().stats.wins == existing().stats.wins || incoming().stats.wins == existing().stats.wins + 1)
+        && (incoming().stats.losses == existing().stats.losses || incoming().stats.losses == existing().stats.losses + 1)
+        && (incoming().stats.draws == existing().stats.draws || incoming().stats.draws == existing().stats.draws + 1)
+        && (incoming().stats.xp >= existing().stats.xp && incoming().stats.xp <= existing().stats.xp + 500);
+    }
+
+    function isValidGameState(state) {
+      return state is map
+        && state.keys().hasAll(['board', 'xIsNext'])
+        && state.board is list
+        && state.board.size() <= 25
+        && state.xIsNext is bool
+        && (!('winner' in state.keys()) || state.winner == null || (state.winner is string && state.winner.size() <= 1))
+        && (!('winningLine' in state.keys()) || state.winningLine == null || (state.winningLine is list && state.winningLine.size() <= 5));
+    }
+
+    function isValidRoom(data) {
+      return data.keys().hasAll(['roomId', 'hostId', 'status', 'boardSize', 'gameState', 'createdAt', 'updatedAt'])
+        && data.roomId is string && data.roomId.size() <= 10
+        && data.hostId is string && data.hostId.size() <= 128
+        && (!('guestId' in data.keys()) || data.guestId == null || (data.guestId is string && data.guestId.size() <= 128))
+        && data.status in ['waiting', 'playing', 'finished']
+        && data.boardSize is number && data.boardSize >= 3 && data.boardSize <= 5
+        && isValidGameState(data.gameState);
+    }
+
+    match /rooms/{roomId} {
+      allow read: if isSignedIn() && isValidId(roomId);
+      allow create: if isSignedIn()
+        && isValidId(roomId)
+        && isValidRoom(incoming())
+        && incoming().roomId == roomId
+        && incoming().hostId == request.auth.uid
+        && incoming().status in ['waiting', 'playing']
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isSignedIn()
+        && isValidId(roomId)
+        && isValidRoom(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().hostId == existing().hostId
+        && incoming().roomId == existing().roomId
+        && incoming().updatedAt == request.time
+        && (
+          // Join Room Action
+          (existing().status == 'waiting' && incoming().status == 'playing' 
+            && incoming().guestId == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['guestId', 'status', 'updatedAt'])
+          ) ||
+          // Gameplay Update Action
+          (existing().status == 'playing' && (existing().hostId == request.auth.uid || existing().guestId == request.auth.uid)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['gameState', 'status', 'updatedAt'])
+            // Anti-cheat: Turn validation
+            // hostId is 'X', guestId is 'O'
+            && (
+               (existing().gameState.xIsNext == true && request.auth.uid == existing().hostId && incoming().gameState.xIsNext == false) ||
+               (existing().gameState.xIsNext == false && request.auth.uid == existing().guestId && incoming().gameState.xIsNext == true) ||
+               (existing().gameState.xIsNext == incoming().gameState.xIsNext) // allow updating winner/status without turn change if game ends
+            )
+          )
+        );
+    }
+
+    function isValidMatchmaking(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'stats', 'status', 'joinedAt'])
+        && data.uid is string && data.uid.size() <= 128
+        && data.displayName is string && data.displayName.size() <= 50
+        && data.stats is map
+        && data.status in ['searching', 'matched']
+        && (!('roomId' in data.keys()) || data.roomId == null || (data.roomId is string && data.roomId.size() <= 10))
+        && (!('opponent' in data.keys()) || data.opponent == null || (data.opponent is map))
+        && (!('role' in data.keys()) || data.role == null || (data.role in ['X', 'O']));
+    }
+
+    match /matchmaking/{uid} {
+      allow read: if isSignedIn() && isValidId(uid);
+      allow create: if isSignedIn()
+        && isValidId(uid)
+        && uid == request.auth.uid
+        && isValidMatchmaking(incoming())
+        && incoming().uid == request.auth.uid
+        && incoming().status == 'searching'
+        && incoming().joinedAt == request.time;
+
+      allow update: if isSignedIn()
+        && isValidId(uid)
+        && isValidMatchmaking(incoming())
+        && incoming().uid == existing().uid
+        && (
+          // Self update or cancellation
+          (uid == request.auth.uid && (incoming().joinedAt == existing().joinedAt || incoming().joinedAt == request.time)) ||
+          // Opponent matching
+          (existing().status == 'searching' && incoming().status == 'matched'
+            && incoming().joinedAt == existing().joinedAt
+            && incoming().roomId is string
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'roomId', 'role', 'opponent'])
+          )
+        );
+      
+      allow delete: if isSignedIn() && isValidId(uid) && uid == request.auth.uid;
+    }
+  }
+}
